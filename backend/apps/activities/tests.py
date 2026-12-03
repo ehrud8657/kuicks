@@ -2,6 +2,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
@@ -168,9 +169,12 @@ class MaterialWriteTests(ActivityTestBase):
         self.client.force_login(self.admin)
         self.assertEqual(self.create(activity=self.contest).status_code, 201)
 
-    def test_unpublished_activity_is_404(self):
-        self.client.force_login(self.admin)
+    def test_unpublished_activity_is_404_except_for_admin(self):
+        self.client.force_login(self.leader)
         self.assertEqual(self.create(activity=self.hidden).status_code, 404)
+        # 운영진은 숨긴 활동도 보이므로 자료를 미리 올려둘 수 있다.
+        self.client.force_login(self.admin)
+        self.assertEqual(self.create(activity=self.hidden).status_code, 201)
 
     def test_blank_title_rejected(self):
         self.client.force_login(self.leader)
@@ -337,6 +341,109 @@ class MaterialFileTests(ActivityTestBase):
         material = self.add_material(activity=self.hidden, author=self.admin)
         attachment = MaterialFile.objects.create(material=material, file=SimpleUploadedFile("a.pdf", b"x"))
         self.assertEqual(self.client.get(reverse("activity-file", args=[attachment.pk])).status_code, 404)
+
+
+class ProjectPermissionTests(ActivityTestBase):
+    """등급과 별개로 Admin에서 사람마다 주는 프로젝트 권한(예: 졸업생 PM 계정)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.hidden_project = Activity.objects.create(
+            kind=Activity.Kind.PROJECT, semester=cls.fall, title="숨긴 팀", is_published=False
+        )
+        cls.viewer = cls.with_perm(create_member("2026200006", "열람PM"), "view_all_projects")
+        # 등급이 휴회원이어도 권한이 있으면 그 권한대로 동작한다.
+        cls.pm = cls.with_perm(create_member("2026200007", "졸업PM", role=Member.Role.DORMANT), "manage_project_materials")
+
+    @staticmethod
+    def with_perm(member, codename):
+        member.user_permissions.add(Permission.objects.get(content_type__app_label="activities", codename=codename))
+        return Member.objects.get(pk=member.pk)  # 권한 캐시를 비운다.
+
+    def detail(self, activity):
+        return self.client.get(reverse("activity-detail", args=[activity.pk]))
+
+    def test_list_shows_hidden_projects_only_to_permitted(self):
+        def titles():
+            return {item["title"] for item in self.client.get(reverse("activity-list")).data["results"]}
+
+        self.client.force_login(self.outsider)
+        self.assertEqual(titles(), {"Team B", "DEFCON Quals"})
+        for member in (self.viewer, self.pm):
+            self.client.force_login(member)
+            # 숨긴 프로젝트는 보이지만, 숨긴 행사는 여전히 운영진만 본다.
+            self.assertEqual(titles(), {"Team B", "DEFCON Quals", "숨긴 팀"}, member.name)
+        self.client.force_login(self.admin)
+        self.assertEqual(titles(), {"Team B", "DEFCON Quals", "숨긴 팀", "준비 중인 행사"})
+
+    def test_list_marks_hidden(self):
+        self.client.force_login(self.viewer)
+        items = {item["title"]: item for item in self.client.get(reverse("activity-list")).data["results"]}
+        self.assertTrue(items["Team B"]["is_published"])
+        self.assertFalse(items["숨긴 팀"]["is_published"])
+
+    def test_private_materials_of_any_project(self):
+        private = self.add_material(stage=Material.Stage.ACTIVITY)
+        hidden_private = self.add_material(stage=Material.Stage.ACTIVITY, activity=self.hidden_project)
+        for member in (self.viewer, self.pm):
+            self.client.force_login(member)
+            self.assertEqual([m["id"] for m in self.detail(self.project).data["materials"]], [private.pk])
+            self.assertEqual([m["id"] for m in self.detail(self.hidden_project).data["materials"]], [hidden_private.pk])
+
+    def test_permission_does_not_cover_contests(self):
+        private = self.add_material(stage=Material.Stage.ACTIVITY, activity=self.contest)
+        self.client.force_login(self.pm)
+        response = self.detail(self.contest)
+        self.assertEqual(response.data["materials"], [])
+        self.assertFalse(response.data["can_contribute"])
+        attachment = MaterialFile.objects.create(material=private, file=SimpleUploadedFile("a.pdf", b"x"))
+        self.assertEqual(self.client.get(reverse("activity-file", args=[attachment.pk])).status_code, 404)
+
+    def test_private_file_downloads(self):
+        material = self.add_material(stage=Material.Stage.ACTIVITY, activity=self.hidden_project)
+        attachment = MaterialFile.objects.create(material=material, file=SimpleUploadedFile("a.pdf", b"x"))
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.get(reverse("activity-file", args=[attachment.pk])).status_code, 200)
+
+    def test_viewer_cannot_write(self):
+        material = self.add_material()
+        self.client.force_login(self.viewer)
+        self.assertFalse(self.detail(self.project).data["can_contribute"])
+        response = self.client.post(
+            reverse("material-create", args=[self.project.pk]), {"title": "x"}, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 403)
+        url = reverse("material-detail", args=[material.pk])
+        self.assertEqual(self.client.patch(url, {"title": "y"}, content_type="application/json").status_code, 403)
+
+    def test_manager_creates_and_edits_on_any_project(self):
+        others = self.add_material(author=self.leader)
+        self.client.force_login(self.pm)
+        data = self.detail(self.hidden_project).data
+        self.assertTrue(data["can_contribute"])
+        response = self.client.post(
+            reverse("material-create", args=[self.hidden_project.pk]),
+            {"stage": "other", "title": "PM 피드백"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.data["can_edit"])
+        # 다른 사람이 올린 자료도 고치고 파일을 붙인다.
+        self.assertTrue(self.detail(self.project).data["materials"][0]["can_edit"])
+        url = reverse("material-detail", args=[others.pk])
+        response = self.client.patch(url, {"title": "PM이 고침"}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.upload(others).status_code, 201)
+
+    def test_archived_project_is_still_admin_only(self):
+        Activity.objects.filter(pk=self.project.pk).update(status=Activity.Status.ARCHIVED)
+        private = self.add_material(stage=Material.Stage.ACTIVITY)
+        self.client.force_login(self.pm)
+        data = self.detail(self.project).data
+        self.assertEqual([m["id"] for m in data["materials"]], [private.pk])  # 보기는 된다.
+        self.assertFalse(data["can_contribute"])
+        self.assertFalse(data["materials"][0]["can_edit"])
 
 
 class ProjectNameMigrationTests(TransactionTestCase):

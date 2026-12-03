@@ -57,7 +57,9 @@ class Activity(models.Model):
     result = models.CharField("결과", max_length=150, blank=True, help_text="대회 순위·수상 등. 예: 본선 진출, 32위")
     location = models.CharField("장소", max_length=150, blank=True, help_text="행사 장소")
     tags = models.ManyToManyField(Tag, blank=True, related_name="activities", verbose_name="분야 태그")
-    is_published = models.BooleanField("사이트에 공개", default=True, help_text="끄면 사이트에 보이지 않습니다.")
+    is_published = models.BooleanField(
+        "사이트에 공개", default=True, help_text="끄면 운영진에게만 보입니다. 프로젝트는 프로젝트 열람 권한이 있는 사람에게도 보입니다."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -68,6 +70,12 @@ class Activity(models.Model):
         ordering = ("-semester__name", "-start_date", "-id")
         verbose_name = "활동"
         verbose_name_plural = "활동"
+        # 등급(Member.role)과 별개로 사람마다 켜고 끄는 권한. Admin의 회원 화면 '사용자 권한'에서 준다.
+        # 운영진은 슈퍼유저라 자동으로 모두 갖는다. 판단은 permissions.py에서 한다.
+        permissions = (
+            ("view_all_projects", "모든 프로젝트 열람 (숨긴 프로젝트·비공개 자료 포함)"),
+            ("manage_project_materials", "모든 프로젝트에 자료 올리기·수정 (열람 권한 포함)"),
+        )
 
 
 class ActivityMember(models.Model):

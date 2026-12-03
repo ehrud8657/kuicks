@@ -235,6 +235,8 @@ class _Overview extends StatelessWidget {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
+                  if (!activity.isPublished)
+                    const StatusBadge(label: '숨김', tone: BadgeTone.warning),
                   StatusBadge(
                     label: activity.status.label,
                     tone: activityStatusTone(activity.status),

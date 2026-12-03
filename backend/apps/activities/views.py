@@ -2,10 +2,11 @@
 
 열람은 누구나 할 수 있다(비공개 자료는 그 활동의 참여자와 운영진만). 자료 작성은 그 활동의 참여자 중 정회원 이상과 운영진만 한다
 (permissions.can_contribute). 활동 자체는 운영진이 Admin에서 만든다.
+숨긴 활동은 운영진에게, 숨긴 프로젝트는 프로젝트 열람·관리 권한이 있는 사람에게도 보인다(visible_activities).
 """
 
 from django.conf import settings
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, status
@@ -18,7 +19,7 @@ from apps.studies.files import content_type_of, validate_upload
 from apps.studies.models import Semester
 
 from .models import Activity, Material, MaterialFile, Tag
-from .permissions import can_contribute, can_edit_material, can_view_material
+from .permissions import can_contribute, can_edit_material, can_view_all_projects, can_view_material, is_admin
 from .serializers import (
     ActivityDetailSerializer,
     ActivityListSerializer,
@@ -27,7 +28,12 @@ from .serializers import (
 )
 
 
-def published_activities():
+def visible_activities(user):
+    """이 사람에게 보이는 활동. 숨긴 활동은 운영진, 숨긴 프로젝트는 프로젝트 열람·관리 권한이 있는 사람만 본다."""
+    if is_admin(user):
+        return Activity.objects.all()
+    if can_view_all_projects(user):
+        return Activity.objects.filter(Q(is_published=True) | Q(kind=Activity.Kind.PROJECT))
     return Activity.objects.filter(is_published=True)
 
 
@@ -37,7 +43,7 @@ class ActivityListView(generics.ListAPIView):
     serializer_class = ActivityListSerializer
 
     def get_queryset(self):
-        queryset = published_activities().select_related("semester").prefetch_related(
+        queryset = visible_activities(self.request.user).select_related("semester").prefetch_related(
             "tags", "members", Prefetch(
                 "materials",
                 queryset=Material.objects.filter(is_public=True).only("id", "activity_id", "stage", "is_public"),
@@ -54,17 +60,17 @@ class ActivityListView(generics.ListAPIView):
 
 
 class ActivityFilterView(APIView):
-    """목록 화면의 거르기 선택지. 공개된 활동이 있는 학기와 쓰이는 태그만 준다."""
+    """목록 화면의 거르기 선택지. 보이는 활동이 있는 학기와 쓰이는 태그만 준다."""
 
     def get(self, request):
-        activities = published_activities()
+        activities = visible_activities(request.user)
         semesters = Semester.objects.filter(activities__in=activities).distinct().values_list("name", flat=True)
         tags = Tag.objects.filter(activities__in=activities).distinct().values_list("name", flat=True)
         return Response({"semesters": list(semesters), "tags": list(tags)})
 
 
-def _activity_detail_queryset():
-    return published_activities().select_related("semester").prefetch_related(
+def _activity_detail_queryset(user):
+    return visible_activities(user).select_related("semester").prefetch_related(
         "tags", "members", "materials__files"
     )
 
@@ -73,7 +79,7 @@ class ActivityDetailView(generics.RetrieveAPIView):
     serializer_class = ActivityDetailSerializer
 
     def get_queryset(self):
-        return _activity_detail_queryset()
+        return _activity_detail_queryset(self.request.user)
 
 
 class MaterialCreateView(generics.CreateAPIView):
@@ -83,7 +89,7 @@ class MaterialCreateView(generics.CreateAPIView):
     permission_classes = (permissions.IsAuthenticated,)
 
     def perform_create(self, serializer):
-        activity = get_object_or_404(_activity_detail_queryset(), pk=self.kwargs["activity_id"])
+        activity = get_object_or_404(_activity_detail_queryset(self.request.user), pk=self.kwargs["activity_id"])
         if not can_contribute(self.request.user, activity):
             raise PermissionDenied("이 활동의 참여자(정회원 이상)와 운영진만 자료를 올릴 수 있습니다.")
         serializer.save(activity=activity, author=self.request.user)
@@ -91,7 +97,7 @@ class MaterialCreateView(generics.CreateAPIView):
 
 def _material_for_edit(request, pk):
     material = get_object_or_404(
-        Material.objects.filter(activity__is_published=True).select_related("activity"), pk=pk
+        Material.objects.filter(activity__in=visible_activities(request.user)).select_related("activity"), pk=pk
     )
     if not can_edit_material(request.user, material):
         raise PermissionDenied("올린 본인과 운영진만 고칠 수 있습니다.")
@@ -147,7 +153,9 @@ class MaterialFileView(APIView):
 
     def _get_file(self, pk):
         attachment = get_object_or_404(
-            MaterialFile.objects.filter(material__activity__is_published=True).select_related("material__activity"),
+            MaterialFile.objects.filter(material__activity__in=visible_activities(self.request.user)).select_related(
+                "material__activity"
+            ),
             pk=pk,
         )
         # 비공개 자료의 첨부는 볼 수 없는 사람에게 있다는 것조차 알리지 않는다.

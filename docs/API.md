@@ -2,7 +2,7 @@
 
 기본 경로: `/api`
 
-인증 표기: **공개** = 누구나 · **회원** = 로그인 · **참여자** = 해당 스터디 참여 기록이 있는 회원 · **담당** = 해당 스터디의 스터디장 또는 운영진 · **관리자** = 담당 스터디가 하나라도 있는 스터디장 또는 운영진 · **기여자** = 해당 활동의 참여자로 계정이 연결된 정회원 이상 또는 운영진
+인증 표기: **공개** = 누구나 · **회원** = 로그인 · **참여자** = 해당 스터디 참여 기록이 있는 회원 · **담당** = 해당 스터디의 스터디장 또는 운영진 · **관리자** = 담당 스터디가 하나라도 있는 스터디장 또는 운영진 · **기여자** = 해당 활동의 참여자로 계정이 연결된 정회원 이상 또는 운영진(프로젝트는 프로젝트 관리 권한이 있는 사람도)
 
 ## 공개·회원
 
@@ -192,23 +192,30 @@ PUT 요청 본문 (응답은 GET과 같음):
 
 프로젝트·대회·행사 기록과 그 자료(활동·중간·최종 보고서, write-up, 사진 등)입니다. **열람은 누구나** 할 수 있습니다(비공개 자료는 그 활동의 참여자와 운영진만). 활동과 참여자는 운영진이 Admin에서 등록하고, 자료는 기여자가 사이트에서 올립니다.
 
+**프로젝트 개별 권한**: 등급과 별개로 Admin 회원 화면의 "개별 권한"에서 사람마다 줍니다(예: 졸업생 PM 계정). 운영진은 자동으로 모두 갖습니다. **프로젝트에만** 적용되고 대회·행사에는 효과가 없습니다.
+
+| 권한 | 할 수 있는 일 |
+|---|---|
+| 모든 프로젝트 열람 (`view_all_projects`) | 숨긴 프로젝트와 모든 프로젝트의 비공개 자료·첨부 보기 |
+| 모든 프로젝트에 자료 올리기·수정 (`manage_project_materials`) | 위 열람 + 모든 프로젝트에 자료 올리기, 다른 사람이 올린 자료 수정·삭제·첨부. 등급(휴회원 포함)과 상관없음. 보관된 프로젝트는 여전히 운영진만 |
+
 | Method | Path | 인증 | 설명 |
 |---|---|---|---|
 | GET | `/activities/` | 공개 | 활동 목록 (`?kind=project\|contest\|event`, `?semester=2026-2`, `?tag=web`, `?page=2`, 20개 단위) |
 | GET | `/activities/filters/` | 공개 | 공개된 활동이 있는 학기(최신순)와 쓰이는 태그 `{"semesters": [...], "tags": [...]}` |
 | GET | `/activities/{id}/` | 공개 | 활동 상세(참여자, 자료, `can_contribute`) |
 | POST | `/activities/{id}/materials/` | 기여자 | 자료 작성 `{"stage", "is_public", "title", "description"}`. 날짜는 올린 날로 들어감 |
-| PATCH·DELETE | `/activities/materials/{id}/` | 올린 본인·운영진 | 자료 수정·삭제 |
-| POST | `/activities/materials/{id}/files/` | 올린 본인·운영진 | 파일 하나 첨부 (multipart `file`, 형식 무관) |
-| GET | `/activities/files/{id}/` | 공개(비공개 자료는 참여자·운영진) | 첨부 내려받기 (사진은 바로 보기, `?download=1`이면 내려받기) |
-| DELETE | `/activities/files/{id}/` | 올린 본인·운영진 | 첨부 삭제 |
+| PATCH·DELETE | `/activities/materials/{id}/` | 올린 본인·운영진·프로젝트 관리 권한 | 자료 수정·삭제 |
+| POST | `/activities/materials/{id}/files/` | 올린 본인·운영진·프로젝트 관리 권한 | 파일 하나 첨부 (multipart `file`, 형식 무관) |
+| GET | `/activities/files/{id}/` | 공개(비공개 자료는 참여자·운영진·프로젝트 권한) | 첨부 내려받기 (사진은 바로 보기, `?download=1`이면 내려받기) |
+| DELETE | `/activities/files/{id}/` | 올린 본인·운영진·프로젝트 관리 권한 | 첨부 삭제 |
 
 ```json
 {
   "id": 12, "kind": "project", "semester": "2026-2", "title": "웹 퍼징 도구", "team_name": "Team B", "mentor": "김교수",
   "summary": "...", "status": "ongoing", "start_date": "2026-09-01", "end_date": null, "result": "",
   "tags": ["web"], "members": [{"name": "김팀장", "role": "leader"}],
-  "material_count": 1, "stages": ["interim"],
+  "material_count": 1, "stages": ["interim"], "is_published": true,
   "description": "...", "location": "", "can_contribute": false,
   "materials": [
     {"id": 31, "stage": "interim", "is_public": true, "title": "중간 발표", "description": "...", "date": "2026-11-10",
@@ -228,12 +235,12 @@ PUT 요청 본문 (응답은 GET과 같음):
   | `final` | 최종 보고서 | 항상 `true` |
   | `other` | 기타 | 고를 수 있음(보내지 않으면 `true`) |
 
-  정해진 종류는 보낸 `is_public`과 상관없이 위 값으로 저장됩니다(Admin도 같음). 비공개 자료는 그 활동의 참여자(계정 연결)와 운영진에게만 상세 `materials`에 나오고, 첨부도 그 외에는 `404`입니다.
+  정해진 종류는 보낸 `is_public`과 상관없이 위 값으로 저장됩니다(Admin도 같음). 비공개 자료는 그 활동의 참여자(계정 연결)·운영진·프로젝트 권한이 있는 사람에게만 상세 `materials`에 나오고, 첨부도 그 외에는 `404`입니다.
 - 목록 응답은 상세에서 `description`·`location`·`materials`·`can_contribute`를 뺀 모양입니다. `material_count`와 `stages`는 **공개 자료만** 셉니다. `stages`는 공개 자료가 있는 종류(`activity`·`interim`·`final`·`other` 순)입니다.
 - `title`은 프로젝트면 프로젝트명, 대회·행사면 그 이름입니다. `team_name`은 프로젝트 팀이 정한 이름 또는 대회 참가 팀명, `mentor`는 지도하는 교수·선배 등(여러 명이면 쉼표로 이어 적은 한 줄)입니다. 셋 다 운영진이 Admin에서 입력합니다.
 - `status`: `planning`(준비 중)·`ongoing`·`done`·`archived`(보관됨). **보관된 활동은 운영진만** 자료를 올리거나 고칠 수 있습니다.
 - 참여자는 계정이 지워져도 이름이 남고, 자료의 `author_name`도 올릴 때의 이름으로 남습니다. 공개 응답이라 학번은 내려보내지 않습니다.
-- `is_published`를 끈 활동은 목록·상세·첨부 모두 `404`입니다.
+- `is_published`를 끈 활동은 목록·상세·첨부 모두 `404`입니다. 단, 운영진에게는 모든 숨긴 활동이, 프로젝트 권한이 있는 사람에게는 숨긴 프로젝트가 보이며, 응답의 `is_published: false`로 구분합니다(화면에 "숨김" 표시).
 - 첨부는 자료를 저장한 뒤 **한 파일씩** 올립니다. 파일 하나 최대 `ACTIVITY_FILE_MAX_BYTES`(기본 50MB). jpg·png·gif·webp만 바로 보이고 나머지(SVG·HTML 포함)는 항상 내려받기로 나갑니다.
 - 파일은 `MEDIA_ROOT/activities/{활동}/{자료}/{임의값}{원래 확장자}`에 저장되며 `/media/`로 공개하지 않습니다. 자료·활동을 지우면 파일도 지워집니다.
 
