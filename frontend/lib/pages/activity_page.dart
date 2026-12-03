@@ -384,6 +384,8 @@ class ActivityCard extends StatelessWidget {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
+                  if (!activity.isPublished)
+                    const StatusBadge(label: '숨김', tone: BadgeTone.warning),
                   if (showKind) StatusBadge(label: activity.kind.label),
                   if (activity.kind == ActivityKind.project)
                     StatusBadge(

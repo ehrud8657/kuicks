@@ -111,6 +111,20 @@ class PasswordChangeRequiredAdminTests(TestCase):
         self.assertTrue(user.is_superuser)
 
 
+class MemberPermissionAdminTests(TestCase):
+    def test_개별_권한에는_사이트_권한만_고를_수_있다(self):
+        admin = Member.objects.create_user(
+            student_id="2026000004", name="운영진", password=NEW_PASSWORD, role=Member.Role.ADMIN,
+            must_change_password=False,
+        )
+        pm = Member.objects.create_user(student_id="2026000005", name="졸업생", password=NEW_PASSWORD)
+        self.client.force_login(admin)
+        response = self.client.get(reverse("admin:accounts_member_change", args=[pm.pk]))
+        self.assertEqual(response.status_code, 200)
+        choices = {perm.codename for perm in response.context["adminform"].form.fields["user_permissions"].queryset}
+        self.assertEqual(choices, {"view_all_projects", "manage_project_materials"})
+
+
 class ApiErrorFormatTests(TestCase):
     def test_로그인하지_않은_요청은_통일된_오류_형식으로_응답한다(self):
         response = self.client.get(reverse("me"))

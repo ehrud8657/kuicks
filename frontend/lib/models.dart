@@ -995,6 +995,7 @@ class Activity {
     this.members = const [],
     this.materialCount = 0,
     this.stages = const [],
+    this.isPublished = true,
   });
 
   final int id;
@@ -1023,6 +1024,9 @@ class Activity {
   /// 공개 자료가 하나라도 있는 종류.
   final List<MaterialStage> stages;
 
+  /// 사이트에 공개된 활동인지. 숨긴 활동은 운영진·프로젝트 권한이 있는 사람에게만 내려온다.
+  final bool isPublished;
+
   List<String> get leaderNames => [
         for (final member in members)
           if (member.isLeader) member.name
@@ -1047,6 +1051,7 @@ class Activity {
           for (final stage in json['stages'] as List? ?? const [])
             MaterialStage.parse(stage),
         ],
+        isPublished: json['is_published'] as bool? ?? true,
       );
 }
 

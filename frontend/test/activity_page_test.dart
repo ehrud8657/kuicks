@@ -16,6 +16,7 @@ Map<String, dynamic> activityJson({
   String teamName = 'Null Pointer',
   String mentor = '김교수',
   List<String> stages = const ['interim'],
+  bool isPublished = true,
 }) =>
     {
       'id': id,
@@ -36,6 +37,7 @@ Map<String, dynamic> activityJson({
       ],
       'material_count': stages.length,
       'stages': stages,
+      'is_published': isPublished,
     };
 
 Map<String, dynamic> materialJson({
@@ -135,6 +137,21 @@ void main() {
     // 프로젝트 카드는 중간·최종 보고서 표시, 대회 카드는 자료 개수.
     expect(find.text('최종 보고서'), findsOneWidget);
     expect(find.text('자료 1개'), findsOneWidget);
+    // 공개된 활동에는 숨김 표시가 없다.
+    expect(find.text('숨김'), findsNothing);
+  });
+
+  testWidgets('숨긴 활동(운영진·프로젝트 권한자에게만 내려옴)에는 숨김 표시가 붙는다', (tester) async {
+    backend.on(
+      'GET',
+      '/api/activities/',
+      (_) => pageOf([activityJson(isPublished: false)]),
+    );
+    await tester.pumpWidget(testApp(const Scaffold(body: ActivityPage())));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Team B'), findsOneWidget);
+    expect(find.text('숨김'), findsOneWidget);
   });
 
   testWidgets('종류와 태그를 고르면 그 조건으로 다시 불러온다', (tester) async {

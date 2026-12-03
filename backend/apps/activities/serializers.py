@@ -91,6 +91,8 @@ class ActivityListSerializer(serializers.ModelSerializer):
         fields = (
             "id", "kind", "semester", "title", "team_name", "mentor", "summary", "status",
             "start_date", "end_date", "result", "tags", "members", "material_count", "stages",
+            # 숨긴 활동은 운영진·프로젝트 권한이 있는 사람에게만 내려가며, 화면에 '숨김' 표시를 하는 데 쓴다.
+            "is_published",
         )
 
 
